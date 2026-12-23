@@ -1052,7 +1052,7 @@ const Scope = {
 
 /* ============================================================
    AGS CRM · sample data (fictional people, firms and figures)
-   Dates are generated relative to today so the demo always looks live.
+   Dates are generated relative to today so the records always look current.
    ============================================================ */
 const Seed = (() => {
   function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -1900,7 +1900,6 @@ function dashHTML() {
 
   const sub = esc(new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) + ' · ' + esc(u.role) + ' view' + (isCons ? ' · your records and service lines' : u.role === 'Manager' ? ' · your team' : '');
   return `<section class="hero"><svg class="hero-orbit" viewBox="0 0 400 200" aria-hidden="true"><g transform="translate(300 100) rotate(-18)"><ellipse rx="190" ry="58" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/><ellipse rx="130" ry="40" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="1.5"/><circle cx="190" cy="0" r="6" fill="var(--gold)"/></g></svg><div class="hero-t"><p class="hero-eyebrow">Dashboard</p><h1>${h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}, ${esc(u.name.split(' ')[0])}</h1><p class="hero-sub">${sub}</p></div></section>
-  ${Repo.seeded ? `<div class="banner info">${icon('warn', 16)}<span>You are looking at sample data. Replace it with your own in Settings, Data.</span>${Scope.can('settings') ? `<button class="btn sm" data-act="settings-tab" data-tab="data">Open data settings</button>` : ''}</div>` : ''}
   <section class="kpis" aria-label="Key figures">${tiles.join('')}</section>
   <div class="grid2">
     ${can('leads') ? `<section class="panel"><header><h3>Lead pipeline</h3><span class="mute small">${leads.length} leads by status</span></header><div class="bars">${bars(statusBars)}</div></section>` : ''}
@@ -2056,7 +2055,6 @@ const App = {
           <h1>Welcome back</h1>
           <p class="mute si-sub">Choose who is using the CRM today.</p>
           <div class="si-who" role="list">${sorted.map((x, i) => `<button class="who r-${esc(x.role.toLowerCase())}" role="listitem" data-id="${esc(x.id)}" style="animation-delay:${60 + i * 45}ms"><span class="who-av">${esc(initials(x.name))}</span><span class="who-t"><b>${esc(x.name)}</b><i>${esc(x.role)}</i><em>${esc(ROLE_SEES[x.role] || '')}</em></span><span class="who-go" aria-hidden="true">${icon('arrow', 16)}</span></button>`).join('')}</div>
-          <p class="small mute note">Demo access, no password. Staff sign-in with passwords arrives when the database is connected.</p>
         </div>
       </section></main>`;
     document.querySelectorAll('.si-who .who').forEach(b => b.onclick = () => { const id = b.dataset.id; Repo.setSession(id); LS.set('ags-user', id); this.enter(); });
