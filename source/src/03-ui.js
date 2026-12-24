@@ -108,6 +108,7 @@ function fieldHTML(mod, fld, rec) {
     case 'select': {
       let opts = fld.opts || Repo.listFor(fld.list);
       if (mod === 'leads' && fld.k === 'status' && rec.status !== 'Converted') opts = opts.filter(o => o !== 'Converted');
+      if (mod === 'leads' && fld.k === 'status' && rec.status === 'Converted' && rec.converted_client_id) opts = opts.filter(o => o === 'Converted');
       if (!opts.includes(v) && v) opts = [...opts, v];
       input = `<select id="${id}" name="${fld.k}"${req}>${selOptions(opts, v)}</select>`; break;
     }
@@ -171,6 +172,10 @@ function validate(mod, vals, root) {
     if (fld.req && empty) msg = 'Required.';
     else if (fld.reqIf && fld.reqIf(vals) && empty) msg = 'Required while this record is live.';
     else if (fld.t === 'email' && v && !/^\S+@\S+\.\S+$/.test(v)) msg = 'Enter a valid email address.';
+    else if (fld.t === 'tel' && v && !/^\+?[\d\s().-]{7,20}$/.test(v)) msg = 'Enter a valid phone number.';
+    else if (fld.t === 'date' && fld.k === 'dob' && v && v > today()) msg = 'Date of birth cannot be in the future.';
+    else if (['money', 'kes'].includes(fld.t) && v !== '' && v != null && +v < 0) msg = 'Cannot be negative.';
+    else if (mod === 'payments' && fld.k === 'refund' && +v > (+vals.received || 0)) msg = 'A refund cannot be more than the amount received.';
     if (msg) { ok = false; wrap.classList.add('bad'); $('.err', wrap).textContent = msg; }
   });
   if (!ok) { const first = $('.field.bad input,.field.bad select,.field.bad textarea', root); first?.focus(); }
@@ -226,6 +231,7 @@ function openForm(mod, id, prefill = {}, after) {
   $('#save-rec', m).onclick = () => {
     const vals = { ...(old || {}), ...readForm(mod, form) };
     if (!validate(mod, vals, form)) return toast('Fix the highlighted fields.', 'err');
+    if (mod === 'staff' && old && old.role === 'Admin' && (vals.role !== 'Admin' || vals.status === 'Exited') && !Repo.list('staff').some(x => x.id !== old.id && x.role === 'Admin' && x.status !== 'Exited')) return toast('Keep at least one active Admin.', 'err');
     const final = applyRules(mod, vals, old);
     const saved = old ? Repo.update(mod, id, final) : Repo.create(mod, final);
     closeModal(); toast(s.singular + (old ? ' updated' : ' created') + ' · ' + saved.id);
@@ -325,14 +331,16 @@ function tryDelete(mod, id) {
   const r = Repo.get(mod, id); if (!r) return;
   if (!Scope.canDelete(mod)) return toast('Your role cannot delete these records.', 'err');
   const blockers = {
-    clients: () => [['cases', Repo.list('cases').filter(c => c.client_id === id)], ['payments', Repo.list('payments').filter(p => p.client_id === id)], ['documents', Repo.list('docs').filter(d => d.client_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + x[0]),
-    cases: () => [['payments', Repo.list('payments').filter(p => p.case_id === id)], ['documents', Repo.list('docs').filter(d => d.case_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + x[0]),
-    staff: () => { const n = ['leads', 'clients', 'cases', 'tasks'].reduce((s, m) => s + Repo.list(m).filter(x => [x.assigned_to, x.consultant].includes(id)).length, 0); return n ? [n + ' assigned records'] : []; },
-    partners: () => { const n = Repo.list('cases').filter(c => c.partner_id === id).length; return n ? [n + ' cases'] : []; },
-    agents: () => { const n = Repo.list('leads').filter(l => l.agent_id === id).length; return n ? [n + ' referred leads'] : []; },
+    clients: () => [['cases', Repo.list('cases').filter(c => c.client_id === id)], ['payments', Repo.list('payments').filter(p => p.client_id === id)], ['documents', Repo.list('docs').filter(d => d.client_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + (x[1].length === 1 ? x[0].replace(/ies$/, 'y').replace(/s$/, '') : x[0])),
+    cases: () => [['payments', Repo.list('payments').filter(p => p.case_id === id)], ['documents', Repo.list('docs').filter(d => d.case_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + (x[1].length === 1 ? x[0].replace(/ies$/, 'y').replace(/s$/, '') : x[0])),
+    staff: () => { const n = ['leads', 'clients', 'cases', 'tasks'].reduce((s, m) => s + Repo.list(m).filter(x => [x.assigned_to, x.consultant].includes(id)).length, 0); return n ? [n + (n === 1 ? ' assigned record' : ' assigned records')] : []; },
+    leads: () => { const n = Repo.list('clients').filter(c => c.lead_id === id).length; return n ? [n + (n === 1 ? ' client' : ' clients') + ' converted from it'] : []; },
+    partners: () => { const n = Repo.list('cases').filter(c => c.partner_id === id).length; return n ? [n + (n === 1 ? ' case' : ' cases')] : []; },
+    agents: () => { const n = Repo.list('leads').filter(l => l.agent_id === id).length; return n ? [n + (n === 1 ? ' referred lead' : ' referred leads')] : []; },
   }[mod];
   const b = blockers ? blockers() : [];
-  if (b.length) return openModal({ title: 'Cannot delete yet', cls: 'small', body: `<p class="confirm-msg"><b>${esc(String(r.full_name || r.name || r.id))}</b> still has ${esc(b.join(', '))}. ${mod === 'staff' ? 'Reassign their records and set their status to Exited.' : 'Move or remove those first, or change the status to Inactive instead.'}</p>`, footer: '<button class="btn primary" data-act="close-modal">Understood</button>' });
+  if (mod === 'staff' && r.role === 'Admin' && !Repo.list('staff').some(x => x.id !== id && x.role === 'Admin' && x.status !== 'Exited')) b.push('no other Admin to take over');
+  if (b.length) return openModal({ title: 'Cannot delete yet', cls: 'small', body: `<p class="confirm-msg"><b>${esc(String(r.full_name || r.name || r.id))}</b> still has ${esc(b.join(', '))}. ${mod === 'staff' ? 'Reassign their records and set their status to Exited.' : (mod === 'clients' || mod === 'partners' || mod === 'agents' ? 'Move or remove those first, or set the status to Inactive instead.' : 'Move or remove those first.')}</p>`, footer: '<button class="btn primary" data-act="close-modal">Understood</button>' });
   confirmBox('Delete ' + SCHEMA[mod].singular.toLowerCase(), `Delete <b>${esc(String(r.full_name || r.name || r.title || r.id))}</b>? This is recorded in the audit history and cannot be undone.`, 'Delete', () => { Repo.remove(mod, id); closeDrawer(); toast(SCHEMA[mod].singular + ' deleted'); App.render(); }, true);
 }
 

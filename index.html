@@ -378,6 +378,16 @@ input:focus,select:focus,textarea:focus{border-color:var(--link);box-shadow:0 0 
 .hero{padding:16px 26px}.hero h1{font-size:26px}
 .banner .btn.sm{padding:4px 10px}
 @media (max-width:640px){.kpi-v{font-size:18px}}
+/* QA fixes: tables fit, phone top bar, KPI grids */
+.tbl{font-size:13px} .tbl td{padding:9px 10px} .tbl th button{padding:10px 10px}
+.gsearch{flex:1 1 0;min-width:0;width:auto;max-width:380px} .gsearch input{min-width:0;width:100%}
+.topbar>*{min-width:0} .topbar .ccy,.topbar .btn{flex:none}
+.user-chip .user-t{white-space:nowrap}
+@media (max-width:640px){.topbar{gap:8px}.kpis:has(.kpi:nth-child(9)) .kpi:nth-child(n+8){grid-column:span 2}.topbar .btn{padding-left:10px;padding-right:10px}}
+@media (min-width:900px) and (max-width:1100px){.kpis:has(.kpi:nth-child(9)){grid-template-columns:repeat(3,minmax(0,1fr))}.kpis:has(.kpi:nth-child(9)) .kpi:nth-child(n+7){grid-column:auto}}
+@media (max-width:1100px){.user-chip .user-t{display:none}}
+.topbar .menu-wrap:not(.gsearch){flex:none} .topbar .gsearch{flex:1 1 0}
+@media (min-width:721px){.tbl th{white-space:normal;vertical-align:bottom} .tbl th button{line-height:1.25;text-align:left}}
 
 </style>
 </head>
@@ -919,7 +929,10 @@ const Repo = (() => {
       adapter.remove(mod, id, snapshot()); emit();
     },
     saveSettings(patch) {
+      const before = state.settings;
       state.settings = { ...state.settings, ...patch };
+      const ch = diff(before, state.settings).filter(c => c.k !== 'updated');
+      if (ch.length && session.userId) log('update', 'settings', 'Settings', ch.map(c => ({ k: c.k, from: typeof c.from === 'object' ? '' : c.from, to: typeof c.to === 'object' ? 'updated' : c.to })));
       adapter.saveSettings(state.settings, snapshot()); emit();
     },
     exportAll() { return JSON.stringify({ app: 'ags-crm', version: 1, exported: new Date().toISOString(), ...snapshot() }, null, 1); },
@@ -945,7 +958,8 @@ const Calc = {
   payStatus(p) {
     if (p.status === 'Refunded' || p.status === 'Cancelled') return p.status;
     const due = +p.due_amount || 0, got = +p.received || 0;
-    if (due > 0 && got >= due) return 'Paid';
+    if (got > 0 && +p.refund >= got) return 'Refunded';
+    if (got > 0 && got >= due) return 'Paid';
     if (got > 0) return (p.due_date && p.due_date < today()) ? 'Overdue' : 'Part Paid';
     if (due > 0 && p.due_date && p.due_date < today()) return 'Overdue';
     return 'Unpaid';
@@ -1360,6 +1374,7 @@ function fieldHTML(mod, fld, rec) {
     case 'select': {
       let opts = fld.opts || Repo.listFor(fld.list);
       if (mod === 'leads' && fld.k === 'status' && rec.status !== 'Converted') opts = opts.filter(o => o !== 'Converted');
+      if (mod === 'leads' && fld.k === 'status' && rec.status === 'Converted' && rec.converted_client_id) opts = opts.filter(o => o === 'Converted');
       if (!opts.includes(v) && v) opts = [...opts, v];
       input = `<select id="${id}" name="${fld.k}"${req}>${selOptions(opts, v)}</select>`; break;
     }
@@ -1423,6 +1438,10 @@ function validate(mod, vals, root) {
     if (fld.req && empty) msg = 'Required.';
     else if (fld.reqIf && fld.reqIf(vals) && empty) msg = 'Required while this record is live.';
     else if (fld.t === 'email' && v && !/^\S+@\S+\.\S+$/.test(v)) msg = 'Enter a valid email address.';
+    else if (fld.t === 'tel' && v && !/^\+?[\d\s().-]{7,20}$/.test(v)) msg = 'Enter a valid phone number.';
+    else if (fld.t === 'date' && fld.k === 'dob' && v && v > today()) msg = 'Date of birth cannot be in the future.';
+    else if (['money', 'kes'].includes(fld.t) && v !== '' && v != null && +v < 0) msg = 'Cannot be negative.';
+    else if (mod === 'payments' && fld.k === 'refund' && +v > (+vals.received || 0)) msg = 'A refund cannot be more than the amount received.';
     if (msg) { ok = false; wrap.classList.add('bad'); $('.err', wrap).textContent = msg; }
   });
   if (!ok) { const first = $('.field.bad input,.field.bad select,.field.bad textarea', root); first?.focus(); }
@@ -1478,6 +1497,7 @@ function openForm(mod, id, prefill = {}, after) {
   $('#save-rec', m).onclick = () => {
     const vals = { ...(old || {}), ...readForm(mod, form) };
     if (!validate(mod, vals, form)) return toast('Fix the highlighted fields.', 'err');
+    if (mod === 'staff' && old && old.role === 'Admin' && (vals.role !== 'Admin' || vals.status === 'Exited') && !Repo.list('staff').some(x => x.id !== old.id && x.role === 'Admin' && x.status !== 'Exited')) return toast('Keep at least one active Admin.', 'err');
     const final = applyRules(mod, vals, old);
     const saved = old ? Repo.update(mod, id, final) : Repo.create(mod, final);
     closeModal(); toast(s.singular + (old ? ' updated' : ' created') + ' · ' + saved.id);
@@ -1577,14 +1597,16 @@ function tryDelete(mod, id) {
   const r = Repo.get(mod, id); if (!r) return;
   if (!Scope.canDelete(mod)) return toast('Your role cannot delete these records.', 'err');
   const blockers = {
-    clients: () => [['cases', Repo.list('cases').filter(c => c.client_id === id)], ['payments', Repo.list('payments').filter(p => p.client_id === id)], ['documents', Repo.list('docs').filter(d => d.client_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + x[0]),
-    cases: () => [['payments', Repo.list('payments').filter(p => p.case_id === id)], ['documents', Repo.list('docs').filter(d => d.case_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + x[0]),
-    staff: () => { const n = ['leads', 'clients', 'cases', 'tasks'].reduce((s, m) => s + Repo.list(m).filter(x => [x.assigned_to, x.consultant].includes(id)).length, 0); return n ? [n + ' assigned records'] : []; },
-    partners: () => { const n = Repo.list('cases').filter(c => c.partner_id === id).length; return n ? [n + ' cases'] : []; },
-    agents: () => { const n = Repo.list('leads').filter(l => l.agent_id === id).length; return n ? [n + ' referred leads'] : []; },
+    clients: () => [['cases', Repo.list('cases').filter(c => c.client_id === id)], ['payments', Repo.list('payments').filter(p => p.client_id === id)], ['documents', Repo.list('docs').filter(d => d.client_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + (x[1].length === 1 ? x[0].replace(/ies$/, 'y').replace(/s$/, '') : x[0])),
+    cases: () => [['payments', Repo.list('payments').filter(p => p.case_id === id)], ['documents', Repo.list('docs').filter(d => d.case_id === id)]].filter(x => x[1].length).map(x => x[1].length + ' ' + (x[1].length === 1 ? x[0].replace(/ies$/, 'y').replace(/s$/, '') : x[0])),
+    staff: () => { const n = ['leads', 'clients', 'cases', 'tasks'].reduce((s, m) => s + Repo.list(m).filter(x => [x.assigned_to, x.consultant].includes(id)).length, 0); return n ? [n + (n === 1 ? ' assigned record' : ' assigned records')] : []; },
+    leads: () => { const n = Repo.list('clients').filter(c => c.lead_id === id).length; return n ? [n + (n === 1 ? ' client' : ' clients') + ' converted from it'] : []; },
+    partners: () => { const n = Repo.list('cases').filter(c => c.partner_id === id).length; return n ? [n + (n === 1 ? ' case' : ' cases')] : []; },
+    agents: () => { const n = Repo.list('leads').filter(l => l.agent_id === id).length; return n ? [n + (n === 1 ? ' referred lead' : ' referred leads')] : []; },
   }[mod];
   const b = blockers ? blockers() : [];
-  if (b.length) return openModal({ title: 'Cannot delete yet', cls: 'small', body: `<p class="confirm-msg"><b>${esc(String(r.full_name || r.name || r.id))}</b> still has ${esc(b.join(', '))}. ${mod === 'staff' ? 'Reassign their records and set their status to Exited.' : 'Move or remove those first, or change the status to Inactive instead.'}</p>`, footer: '<button class="btn primary" data-act="close-modal">Understood</button>' });
+  if (mod === 'staff' && r.role === 'Admin' && !Repo.list('staff').some(x => x.id !== id && x.role === 'Admin' && x.status !== 'Exited')) b.push('no other Admin to take over');
+  if (b.length) return openModal({ title: 'Cannot delete yet', cls: 'small', body: `<p class="confirm-msg"><b>${esc(String(r.full_name || r.name || r.id))}</b> still has ${esc(b.join(', '))}. ${mod === 'staff' ? 'Reassign their records and set their status to Exited.' : (mod === 'clients' || mod === 'partners' || mod === 'agents' ? 'Move or remove those first, or set the status to Inactive instead.' : 'Move or remove those first.')}</p>`, footer: '<button class="btn primary" data-act="close-modal">Understood</button>' });
   confirmBox('Delete ' + SCHEMA[mod].singular.toLowerCase(), `Delete <b>${esc(String(r.full_name || r.name || r.title || r.id))}</b>? This is recorded in the audit history and cannot be undone.`, 'Delete', () => { Repo.remove(mod, id); closeDrawer(); toast(SCHEMA[mod].singular + ' deleted'); App.render(); }, true);
 }
 
@@ -1625,14 +1647,15 @@ const CHECKS = {
   consent: { mod: 'clients', label: 'Client consent is recorded for every active client', pool: r => r.status === 'Active', bad: r => r.consent_status !== 'Obtained' },
 };
 
-function sortVal(fld, r) {
+function sortVal(fld, r, mod) {
+  if (mod && Scope.hide(mod, fld.k, r)) return 0;
   if (fld.t === 'calc') return fld.calc(r);
   if (fld.t === 'ref') return (Repo.label(fld.to, r[fld.k]) || '').toLowerCase();
   if (['money', 'num', 'score'].includes(fld.t)) return +r[fld.k] || 0;
   return String(r[fld.k] ?? '').toLowerCase();
 }
 function searchText(mod, r) {
-  return SCHEMA[mod].fields.filter(f => f.t !== 'calc' && !Scope.hide(mod, f.k)).map(f => f.t === 'ref' ? Repo.label(f.to, r[f.k]) + ' ' + (r[f.k] || '') : Array.isArray(r[f.k]) ? r[f.k].join(' ') : r[f.k]).join(' ').toLowerCase();
+  return SCHEMA[mod].fields.filter(f => f.t !== 'calc' && !Scope.hide(mod, f.k, r)).map(f => f.t === 'ref' ? Repo.label(f.to, r[f.k]) + ' ' + (r[f.k] || '') : Array.isArray(r[f.k]) ? r[f.k].join(' ') : r[f.k]).join(' ').toLowerCase();
 }
 function filteredRows(mod) {
   const s = vs(mod); let rows = Scope.rows(mod);
@@ -1642,7 +1665,7 @@ function filteredRows(mod) {
   if (s.q) { const q = s.q.toLowerCase().split(/\s+/).filter(Boolean); rows = rows.filter(r => { const t = searchText(mod, r); return q.every(w => t.includes(w)); }); }
   const sort = s.sort || { k: 'id', dir: mod === 'comms' ? -1 : 1 };
   const fld = getFld(mod, sort.k) || getFld(mod, 'id');
-  return [...rows].sort((a, b) => { const x = sortVal(fld, a), y = sortVal(fld, b); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || (a.id > b.id ? 1 : -1); });
+  return [...rows].sort((a, b) => { const x = sortVal(fld, a, mod), y = sortVal(fld, b, mod); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || (a.id > b.id ? 1 : -1); });
 }
 
 function filterSelect(mod, k) {
@@ -1960,7 +1983,7 @@ ACT['del-val'] = el => {
   n ? confirmBox('Remove a value in use', `<b>${esc(v)}</b> is used by ${n} record${n > 1 ? 's' : ''}. They keep the value but it will no longer appear as a choice.`, 'Remove', go, true) : go();
 };
 const SUBMIT = {
-  'add-val': form => { const k = SET.list, v = $('#new-val', form).value.trim(); if (!v) return; const a = [...Repo.listFor(k)]; if (a.includes(v)) return toast('That value already exists.', 'err'); a.push(v); if (k === 'currency') Repo.settings.rates[v] = Repo.settings.rates[v] || 1; saveList(k, a); toast('Added'); },
+  'add-val': form => { const k = SET.list, v = $('#new-val', form).value.trim(); if (!v) return; const a = [...Repo.listFor(k)]; if (a.some(x => x.toLowerCase() === v.toLowerCase())) return toast('That value already exists.', 'err'); a.push(v); if (k === 'currency') Repo.settings.rates[v] = Repo.settings.rates[v] || 1; saveList(k, a); toast('Added'); },
 };
 function saveList(k, a) { Repo.saveSettings({ lists: { ...Repo.settings.lists, [k]: a } }); App.render(true); }
 
@@ -1972,7 +1995,7 @@ function setCurrency() {
     <div class="notice m">${icon('warn', 18)}<span>These starting rates are indicative only. Finance should enter the rates AGS actually uses, and update them whenever they change.</span></div>
     <table class="tbl compact"><thead><tr><th>Currency</th><th class="num">Rate (KES)</th></tr></thead><tbody>${list.map(c => `<tr><td><b>${esc(c)}</b>${c === 'KES' ? ' <span class="mute small">base</span>' : ''}${c === 'Other' ? ' <span class="mute small">not converted</span>' : ''}</td><td class="num">${c === 'KES' ? '1.00' : `<input class="rate-in" type="number" min="0" step="any" value="${S.rates[c] ?? 1}" data-act-change="rate" data-c="${esc(c)}" aria-label="${esc(c)} rate in KES">`}</td></tr>`).join('')}</tbody></table></section></div>`;
 }
-CHANGE['disp-ccy'] = el => { Repo.saveSettings({ displayCurrency: el.value }); App.render(true); toast('Totals now show in ' + el.value); };
+CHANGE['disp-ccy'] = el => { Repo.saveSettings({ displayCurrency: el.value }); const t = document.getElementById('top-ccy'); if (t) t.value = el.value; App.render(true); toast('Totals now show in ' + el.value); };
 CHANGE.rate = el => { const v = +el.value; if (!(v > 0)) return toast('Enter a rate above zero.', 'err'); Repo.saveSettings({ rates: { ...Repo.settings.rates, [el.dataset.c]: v }, ratesUpdated: today() }); toast(el.dataset.c + ' rate saved'); };
 
 function setCompany() {
@@ -1999,14 +2022,14 @@ CHANGE.restore = el => {
 
 function setAudit() {
   const rows = Repo.audit.slice(0, 120);
-  return `<section class="panel"><header><h3>Recent changes</h3><span class="mute small">Last ${rows.length} of ${Repo.audit.length} entries</span></header>${rows.length ? `<div class="table-wrap"><table class="tbl compact"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Change</th></tr></thead><tbody>${rows.map(a => `<tr><td>${esc(fmtDateTime(a.ts.slice(0, 16)))}</td><td>${esc(Repo.label('staff', a.user) || 'system')}</td><td>${esc(a.action)}</td><td>${Repo.get(a.mod, a.id) ? openLink(a.mod, a.id) : esc(a.id)}</td><td class="small">${a.changes.slice(0, 3).map(c => esc((getFld(a.mod, c.k)?.l || c.k) + ': ' + (Array.isArray(c.to) ? c.to.join(', ') : c.to))).join('<br>')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute pad">Nothing has changed since the data was loaded.</p>'}</section>`;
+  return `<section class="panel"><header><h3>Recent changes</h3><span class="mute small">Last ${rows.length} of ${Repo.audit.length} entries</span></header>${rows.length ? `<div class="table-wrap"><table class="tbl compact"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Change</th></tr></thead><tbody>${rows.map(a => `<tr><td>${esc(fmtDateTime(a.ts.slice(0, 16)))}</td><td>${esc(Repo.label('staff', a.user) || 'system')}</td><td>${esc(a.action)}</td><td>${a.mod !== 'settings' && Repo.get(a.mod, a.id) ? openLink(a.mod, a.id) : esc(a.mod === 'settings' ? 'Settings' : a.id)}</td><td class="small">${a.changes.slice(0, 3).map(c => esc((a.mod === 'settings' ? ({ displayCurrency: 'Show totals in', rates: 'Exchange rates', lists: 'Dropdown lists', company: 'Company details' }[c.k] || c.k) : (getFld(a.mod, c.k)?.l || c.k)) + ': ' + (Array.isArray(c.to) ? c.to.join(', ') : c.to))).join('<br>')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute pad">Nothing has changed since the data was loaded.</p>'}</section>`;
 }
 document.addEventListener('submit', e => { const a = e.target.dataset?.actSubmit; if (a && SUBMIT[a]) { e.preventDefault(); SUBMIT[a](e.target); } });
 
 /* ============================================================
    AGS CRM · app shell, routing, sign-in, global search
    ============================================================ */
-CHANGE.filter = el => { const st = vs(App.route); st.f[el.dataset.k] = el.value; st.page = 1; App.route === 'tasks' ? renderTasksBody() : renderRegistryBody(App.route); };
+CHANGE.filter = el => { el.classList.toggle('active', !!el.value); const st = vs(App.route); st.f[el.dataset.k] = el.value; st.page = 1; App.route === 'tasks' ? renderTasksBody() : renderRegistryBody(App.route); };
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
@@ -2057,7 +2080,7 @@ const App = {
           <div class="si-who" role="list">${sorted.map((x, i) => `<button class="who r-${esc(x.role.toLowerCase())}" role="listitem" data-id="${esc(x.id)}" style="animation-delay:${60 + i * 45}ms"><span class="who-av">${esc(initials(x.name))}</span><span class="who-t"><b>${esc(x.name)}</b><i>${esc(x.role)}</i><em>${esc(ROLE_SEES[x.role] || '')}</em></span><span class="who-go" aria-hidden="true">${icon('arrow', 16)}</span></button>`).join('')}</div>
         </div>
       </section></main>`;
-    document.querySelectorAll('.si-who .who').forEach(b => b.onclick = () => { const id = b.dataset.id; Repo.setSession(id); LS.set('ags-user', id); this.enter(); });
+    document.querySelectorAll('.si-who .who').forEach(b => b.onclick = () => { const id = b.dataset.id; Repo.setSession(id); LS.set('ags-user', id); Object.keys(VS).forEach(k => delete VS[k]); history.replaceState(null, '', '#dashboard'); this.enter(); });
   },
   enter() {
     const u = Scope.user();
@@ -2106,7 +2129,8 @@ ACT['open-nav'] = () => { $('#side').classList.add('open'); document.body.classL
 ACT['close-nav'] = () => App.closeNav();
 ACT['toggle-menu'] = el => { const m = $('#' + el.dataset.t); const was = m.hidden; closeMenus(); m.hidden = !was; };
 ACT['open-result'] = el => { $('#gs-res').hidden = true; $('#gs').value = ''; openDrawer(el.dataset.mod, el.dataset.id); };
-ACT['switch-user'] = el => { Repo.setSession(el.dataset.id); LS.set('ags-user', el.dataset.id); closeDrawer(); location.hash = 'dashboard'; App.enter(); };
+const resetViews = () => { Object.keys(VS).forEach(k => delete VS[k]); };
+ACT['switch-user'] = el => { Repo.setSession(el.dataset.id); LS.set('ags-user', el.dataset.id); closeDrawer(); resetViews(); history.replaceState(null, '', '#dashboard'); App.enter(); };
 ACT.signout = () => { LS.set('ags-user', null); App.signIn(); };
 CHANGE['top-ccy'] = el => { Repo.saveSettings({ displayCurrency: el.value }); App.render(true); toast('Totals now show in ' + el.value); };
 

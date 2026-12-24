@@ -125,7 +125,10 @@ const Repo = (() => {
       adapter.remove(mod, id, snapshot()); emit();
     },
     saveSettings(patch) {
+      const before = state.settings;
       state.settings = { ...state.settings, ...patch };
+      const ch = diff(before, state.settings).filter(c => c.k !== 'updated');
+      if (ch.length && session.userId) log('update', 'settings', 'Settings', ch.map(c => ({ k: c.k, from: typeof c.from === 'object' ? '' : c.from, to: typeof c.to === 'object' ? 'updated' : c.to })));
       adapter.saveSettings(state.settings, snapshot()); emit();
     },
     exportAll() { return JSON.stringify({ app: 'ags-crm', version: 1, exported: new Date().toISOString(), ...snapshot() }, null, 1); },
@@ -151,7 +154,8 @@ const Calc = {
   payStatus(p) {
     if (p.status === 'Refunded' || p.status === 'Cancelled') return p.status;
     const due = +p.due_amount || 0, got = +p.received || 0;
-    if (due > 0 && got >= due) return 'Paid';
+    if (got > 0 && +p.refund >= got) return 'Refunded';
+    if (got > 0 && got >= due) return 'Paid';
     if (got > 0) return (p.due_date && p.due_date < today()) ? 'Overdue' : 'Part Paid';
     if (due > 0 && p.due_date && p.due_date < today()) return 'Overdue';
     return 'Unpaid';

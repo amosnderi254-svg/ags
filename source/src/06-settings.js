@@ -34,7 +34,7 @@ ACT['del-val'] = el => {
   n ? confirmBox('Remove a value in use', `<b>${esc(v)}</b> is used by ${n} record${n > 1 ? 's' : ''}. They keep the value but it will no longer appear as a choice.`, 'Remove', go, true) : go();
 };
 const SUBMIT = {
-  'add-val': form => { const k = SET.list, v = $('#new-val', form).value.trim(); if (!v) return; const a = [...Repo.listFor(k)]; if (a.includes(v)) return toast('That value already exists.', 'err'); a.push(v); if (k === 'currency') Repo.settings.rates[v] = Repo.settings.rates[v] || 1; saveList(k, a); toast('Added'); },
+  'add-val': form => { const k = SET.list, v = $('#new-val', form).value.trim(); if (!v) return; const a = [...Repo.listFor(k)]; if (a.some(x => x.toLowerCase() === v.toLowerCase())) return toast('That value already exists.', 'err'); a.push(v); if (k === 'currency') Repo.settings.rates[v] = Repo.settings.rates[v] || 1; saveList(k, a); toast('Added'); },
 };
 function saveList(k, a) { Repo.saveSettings({ lists: { ...Repo.settings.lists, [k]: a } }); App.render(true); }
 
@@ -46,7 +46,7 @@ function setCurrency() {
     <div class="notice m">${icon('warn', 18)}<span>These starting rates are indicative only. Finance should enter the rates AGS actually uses, and update them whenever they change.</span></div>
     <table class="tbl compact"><thead><tr><th>Currency</th><th class="num">Rate (KES)</th></tr></thead><tbody>${list.map(c => `<tr><td><b>${esc(c)}</b>${c === 'KES' ? ' <span class="mute small">base</span>' : ''}${c === 'Other' ? ' <span class="mute small">not converted</span>' : ''}</td><td class="num">${c === 'KES' ? '1.00' : `<input class="rate-in" type="number" min="0" step="any" value="${S.rates[c] ?? 1}" data-act-change="rate" data-c="${esc(c)}" aria-label="${esc(c)} rate in KES">`}</td></tr>`).join('')}</tbody></table></section></div>`;
 }
-CHANGE['disp-ccy'] = el => { Repo.saveSettings({ displayCurrency: el.value }); App.render(true); toast('Totals now show in ' + el.value); };
+CHANGE['disp-ccy'] = el => { Repo.saveSettings({ displayCurrency: el.value }); const t = document.getElementById('top-ccy'); if (t) t.value = el.value; App.render(true); toast('Totals now show in ' + el.value); };
 CHANGE.rate = el => { const v = +el.value; if (!(v > 0)) return toast('Enter a rate above zero.', 'err'); Repo.saveSettings({ rates: { ...Repo.settings.rates, [el.dataset.c]: v }, ratesUpdated: today() }); toast(el.dataset.c + ' rate saved'); };
 
 function setCompany() {
@@ -73,6 +73,6 @@ CHANGE.restore = el => {
 
 function setAudit() {
   const rows = Repo.audit.slice(0, 120);
-  return `<section class="panel"><header><h3>Recent changes</h3><span class="mute small">Last ${rows.length} of ${Repo.audit.length} entries</span></header>${rows.length ? `<div class="table-wrap"><table class="tbl compact"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Change</th></tr></thead><tbody>${rows.map(a => `<tr><td>${esc(fmtDateTime(a.ts.slice(0, 16)))}</td><td>${esc(Repo.label('staff', a.user) || 'system')}</td><td>${esc(a.action)}</td><td>${Repo.get(a.mod, a.id) ? openLink(a.mod, a.id) : esc(a.id)}</td><td class="small">${a.changes.slice(0, 3).map(c => esc((getFld(a.mod, c.k)?.l || c.k) + ': ' + (Array.isArray(c.to) ? c.to.join(', ') : c.to))).join('<br>')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute pad">Nothing has changed since the data was loaded.</p>'}</section>`;
+  return `<section class="panel"><header><h3>Recent changes</h3><span class="mute small">Last ${rows.length} of ${Repo.audit.length} entries</span></header>${rows.length ? `<div class="table-wrap"><table class="tbl compact"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Change</th></tr></thead><tbody>${rows.map(a => `<tr><td>${esc(fmtDateTime(a.ts.slice(0, 16)))}</td><td>${esc(Repo.label('staff', a.user) || 'system')}</td><td>${esc(a.action)}</td><td>${a.mod !== 'settings' && Repo.get(a.mod, a.id) ? openLink(a.mod, a.id) : esc(a.mod === 'settings' ? 'Settings' : a.id)}</td><td class="small">${a.changes.slice(0, 3).map(c => esc((a.mod === 'settings' ? ({ displayCurrency: 'Show totals in', rates: 'Exchange rates', lists: 'Dropdown lists', company: 'Company details' }[c.k] || c.k) : (getFld(a.mod, c.k)?.l || c.k)) + ': ' + (Array.isArray(c.to) ? c.to.join(', ') : c.to))).join('<br>')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute pad">Nothing has changed since the data was loaded.</p>'}</section>`;
 }
 document.addEventListener('submit', e => { const a = e.target.dataset?.actSubmit; if (a && SUBMIT[a]) { e.preventDefault(); SUBMIT[a](e.target); } });

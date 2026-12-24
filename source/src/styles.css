@@ -367,3 +367,13 @@ input:focus,select:focus,textarea:focus{border-color:var(--link);box-shadow:0 0 
 .hero{padding:16px 26px}.hero h1{font-size:26px}
 .banner .btn.sm{padding:4px 10px}
 @media (max-width:640px){.kpi-v{font-size:18px}}
+/* QA fixes: tables fit, phone top bar, KPI grids */
+.tbl{font-size:13px} .tbl td{padding:9px 10px} .tbl th button{padding:10px 10px}
+.gsearch{flex:1 1 0;min-width:0;width:auto;max-width:380px} .gsearch input{min-width:0;width:100%}
+.topbar>*{min-width:0} .topbar .ccy,.topbar .btn{flex:none}
+.user-chip .user-t{white-space:nowrap}
+@media (max-width:640px){.topbar{gap:8px}.kpis:has(.kpi:nth-child(9)) .kpi:nth-child(n+8){grid-column:span 2}.topbar .btn{padding-left:10px;padding-right:10px}}
+@media (min-width:900px) and (max-width:1100px){.kpis:has(.kpi:nth-child(9)){grid-template-columns:repeat(3,minmax(0,1fr))}.kpis:has(.kpi:nth-child(9)) .kpi:nth-child(n+7){grid-column:auto}}
+@media (max-width:1100px){.user-chip .user-t{display:none}}
+.topbar .menu-wrap:not(.gsearch){flex:none} .topbar .gsearch{flex:1 1 0}
+@media (min-width:721px){.tbl th{white-space:normal;vertical-align:bottom} .tbl th button{line-height:1.25;text-align:left}}

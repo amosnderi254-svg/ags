@@ -16,14 +16,15 @@ const CHECKS = {
   consent: { mod: 'clients', label: 'Client consent is recorded for every active client', pool: r => r.status === 'Active', bad: r => r.consent_status !== 'Obtained' },
 };
 
-function sortVal(fld, r) {
+function sortVal(fld, r, mod) {
+  if (mod && Scope.hide(mod, fld.k, r)) return 0;
   if (fld.t === 'calc') return fld.calc(r);
   if (fld.t === 'ref') return (Repo.label(fld.to, r[fld.k]) || '').toLowerCase();
   if (['money', 'num', 'score'].includes(fld.t)) return +r[fld.k] || 0;
   return String(r[fld.k] ?? '').toLowerCase();
 }
 function searchText(mod, r) {
-  return SCHEMA[mod].fields.filter(f => f.t !== 'calc' && !Scope.hide(mod, f.k)).map(f => f.t === 'ref' ? Repo.label(f.to, r[f.k]) + ' ' + (r[f.k] || '') : Array.isArray(r[f.k]) ? r[f.k].join(' ') : r[f.k]).join(' ').toLowerCase();
+  return SCHEMA[mod].fields.filter(f => f.t !== 'calc' && !Scope.hide(mod, f.k, r)).map(f => f.t === 'ref' ? Repo.label(f.to, r[f.k]) + ' ' + (r[f.k] || '') : Array.isArray(r[f.k]) ? r[f.k].join(' ') : r[f.k]).join(' ').toLowerCase();
 }
 function filteredRows(mod) {
   const s = vs(mod); let rows = Scope.rows(mod);
@@ -33,7 +34,7 @@ function filteredRows(mod) {
   if (s.q) { const q = s.q.toLowerCase().split(/\s+/).filter(Boolean); rows = rows.filter(r => { const t = searchText(mod, r); return q.every(w => t.includes(w)); }); }
   const sort = s.sort || { k: 'id', dir: mod === 'comms' ? -1 : 1 };
   const fld = getFld(mod, sort.k) || getFld(mod, 'id');
-  return [...rows].sort((a, b) => { const x = sortVal(fld, a), y = sortVal(fld, b); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || (a.id > b.id ? 1 : -1); });
+  return [...rows].sort((a, b) => { const x = sortVal(fld, a, mod), y = sortVal(fld, b, mod); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || (a.id > b.id ? 1 : -1); });
 }
 
 function filterSelect(mod, k) {

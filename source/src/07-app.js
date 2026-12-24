@@ -1,7 +1,7 @@
 /* ============================================================
    AGS CRM · app shell, routing, sign-in, global search
    ============================================================ */
-CHANGE.filter = el => { const st = vs(App.route); st.f[el.dataset.k] = el.value; st.page = 1; App.route === 'tasks' ? renderTasksBody() : renderRegistryBody(App.route); };
+CHANGE.filter = el => { el.classList.toggle('active', !!el.value); const st = vs(App.route); st.f[el.dataset.k] = el.value; st.page = 1; App.route === 'tasks' ? renderTasksBody() : renderRegistryBody(App.route); };
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
@@ -52,7 +52,7 @@ const App = {
           <div class="si-who" role="list">${sorted.map((x, i) => `<button class="who r-${esc(x.role.toLowerCase())}" role="listitem" data-id="${esc(x.id)}" style="animation-delay:${60 + i * 45}ms"><span class="who-av">${esc(initials(x.name))}</span><span class="who-t"><b>${esc(x.name)}</b><i>${esc(x.role)}</i><em>${esc(ROLE_SEES[x.role] || '')}</em></span><span class="who-go" aria-hidden="true">${icon('arrow', 16)}</span></button>`).join('')}</div>
         </div>
       </section></main>`;
-    document.querySelectorAll('.si-who .who').forEach(b => b.onclick = () => { const id = b.dataset.id; Repo.setSession(id); LS.set('ags-user', id); this.enter(); });
+    document.querySelectorAll('.si-who .who').forEach(b => b.onclick = () => { const id = b.dataset.id; Repo.setSession(id); LS.set('ags-user', id); Object.keys(VS).forEach(k => delete VS[k]); history.replaceState(null, '', '#dashboard'); this.enter(); });
   },
   enter() {
     const u = Scope.user();
@@ -101,7 +101,8 @@ ACT['open-nav'] = () => { $('#side').classList.add('open'); document.body.classL
 ACT['close-nav'] = () => App.closeNav();
 ACT['toggle-menu'] = el => { const m = $('#' + el.dataset.t); const was = m.hidden; closeMenus(); m.hidden = !was; };
 ACT['open-result'] = el => { $('#gs-res').hidden = true; $('#gs').value = ''; openDrawer(el.dataset.mod, el.dataset.id); };
-ACT['switch-user'] = el => { Repo.setSession(el.dataset.id); LS.set('ags-user', el.dataset.id); closeDrawer(); location.hash = 'dashboard'; App.enter(); };
+const resetViews = () => { Object.keys(VS).forEach(k => delete VS[k]); };
+ACT['switch-user'] = el => { Repo.setSession(el.dataset.id); LS.set('ags-user', el.dataset.id); closeDrawer(); resetViews(); history.replaceState(null, '', '#dashboard'); App.enter(); };
 ACT.signout = () => { LS.set('ags-user', null); App.signIn(); };
 CHANGE['top-ccy'] = el => { Repo.saveSettings({ displayCurrency: el.value }); App.render(true); toast('Totals now show in ' + el.value); };
 
